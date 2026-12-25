@@ -11,7 +11,10 @@ namespace SerialScope
     {
         public int Channel;
         public double Value;
-        public PlotPoint(int ch, double v) { Channel = ch; Value = v; }
+        /// <summary>采集时刻（Unix 毫秒，本地时区显示）。0 表示未指定，由波形控件按当前时间补齐。</summary>
+        public double T;
+        public PlotPoint(int ch, double v) { Channel = ch; Value = v; T = 0; }
+        public PlotPoint(int ch, double v, double t) { Channel = ch; Value = v; T = t; }
     }
 
     public class Rule

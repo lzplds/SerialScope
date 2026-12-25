@@ -16,6 +16,9 @@ namespace SerialScope
     {
         const int MAX_LINE = 8192;
         static readonly Stopwatch Clock = Stopwatch.StartNew();
+        // 单调时钟起点对应的 Unix 毫秒：既不受系统时间被改的影响，又能换算成墙上时钟用于横轴
+        static readonly double OriginUnixMs =
+            (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
 
         public volatile string FrameMode = "line";
         public volatile int IdleMs = 20;
@@ -56,6 +59,9 @@ namespace SerialScope
         /// <summary>单调时钟毫秒（不用 Environment.TickCount，避免 24.8 天回绕算出负速率）。</summary>
         static long NowMs() { return Clock.ElapsedMilliseconds; }
 
+        /// <summary>当前时刻（Unix 毫秒）：单调时钟换算成墙上时间，供波形横轴显示。</summary>
+        public static double NowUnixMs() { return OriginUnixMs + Clock.ElapsedMilliseconds; }
+
         void Run()
         {
             var ser = _ser;
@@ -68,7 +74,7 @@ namespace SerialScope
             {
                 int n;
                 try { n = ser.Read(tmp); }
-                catch { break; }
+                catch (Exception ex) { Diag.Log("串口读取异常: " + ex.Message); break; }
 
                 long now = NowMs();
                 if (n > 0)
@@ -168,7 +174,7 @@ namespace SerialScope
             for (int i = 0; i < scratch.Points.Count; i++)
             {
                 var p = scratch.Points[i];
-                PointQueue.Enqueue(new PlotPoint(p.Channel, Math.Round(p.Value, 4)));
+                PointQueue.Enqueue(new PlotPoint(p.Channel, Math.Round(p.Value, 4), NowUnixMs()));
                 Interlocked.Increment(ref Plotted);
             }
         }
