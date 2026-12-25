@@ -1,0 +1,5 @@
+# 编译产物（可执行文件请到 Releases 下载）
+SerialScope.exe
+*.exe
+obj/
+bin/
