@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 > nul
 setlocal
 cd /d "%~dp0"
 
@@ -12,7 +13,7 @@ if not exist "%CSC%" (
 
 "%CSC%" /nologo /target:winexe /optimize+ /out:SerialScope.exe ^
   /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
-  Program.cs MainForm.cs NativeSerial.cs SerialWorker.cs RuleEngine.cs DemoData.cs WaveformView.cs Diagnostics.cs
+  src\Program.cs src\MainForm.cs src\NativeSerial.cs src\SerialWorker.cs src\RuleEngine.cs src\DemoData.cs src\WaveformView.cs src\Diagnostics.cs
 
 if errorlevel 1 (
   echo.

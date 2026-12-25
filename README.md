@@ -4,7 +4,7 @@ Windows 下的串口日志与波形解析工具，单文件 exe、零第三方�
 
 ## 运行
 
-双击 `SerialScope.exe`。如修改过源码，运行同目录 `build.bat` 重新编译（需 .NET Framework 4.x 自带的 `csc.exe`）。
+双击 `SerialScope.exe`。如修改过源码，运行同目录 `build.bat` 重新编译（源码在 `src/` 目录，需 .NET Framework 4.x 自带的 `csc.exe`）。
 
 ## 连接串口
 
@@ -97,11 +97,11 @@ plot 2,3,4  pow_mic\s+(\d+),\s*ref\s+(\d+),\s*out\s+(\d+)
 | --- | --- |
 | `SerialScope.exe` | 可直接运行的程序 |
 | `build.bat` | 编译脚本 |
-| `Program.cs` | 入口 |
-| `MainForm.cs` | 界面、主题、事件、定时刷新 |
-| `NativeSerial.cs` | Win32 串口 P/Invoke 封装、串口枚举 |
-| `SerialWorker.cs` | 后台读串口、分帧、规则路由与队列 |
-| `RuleEngine.cs` | 规则解析与匹配 |
-| `WaveformView.cs` | GDI+ 波形绘制 |
-| `DemoData.cs` | 模拟数据 |
-| `Diagnostics.cs` | 诊断日志与消息过滤 |
+| `src/Program.cs` | 入口 |
+| `src/MainForm.cs` | 界面、主题、事件、定时刷新 |
+| `src/NativeSerial.cs` | Win32 串口 P/Invoke 封装、串口枚举 |
+| `src/SerialWorker.cs` | 后台读串口、分帧、规则路由与队列 |
+| `src/RuleEngine.cs` | 规则解析与匹配 |
+| `src/WaveformView.cs` | GDI+ 波形绘制 |
+| `src/DemoData.cs` | 模拟数据 |
+| `src/Diagnostics.cs` | 诊断日志与消息过滤 |
