@@ -14,6 +14,11 @@ namespace SerialScope
         enum ConnState { Closed, Opening, Serial, Demo }
 
         const int MAX_LOG_LINES = 3500;
+        public bool AutoDemo;   // 自测：启动后自动开模拟数据
+        public bool NoLog;      // 自测：日志只计数、不写日志框（用于二分定位）
+        public int TrimMode = 1; // 日志裁剪方式：0=原逻辑(会触发系统提示音) 1=临时取消只读后删除 2=整段文本重写
+        public int MaxLogLines = MAX_LOG_LINES;  // 自测可调小，让裁剪提前触发
+        int _trimCount;
         const string RULES_DEFAULT = "print   .\n";
         const string PRESET_AUDIO =
 @"# 音频 VAD 日志：全部打印，同时抽曲线
@@ -28,6 +33,8 @@ plot 2,3,4  pow_mic\s+(\d+),\s*ref\s+(\d+),\s*out\s+(\d+)
         ConnState _state = ConnState.Closed;
 
         System.Windows.Forms.Timer _timer;
+        System.Windows.Forms.Timer _portTimer;
+        string _lastPortSig = "";
 
         ComboBox portSel, baudSel, frameSel, viewSel;
         NumericUpDown idleMs, loopMs;
@@ -50,6 +57,7 @@ plot 2,3,4  pow_mic\s+(\d+),\s*ref\s+(\d+),\s*out\s+(\d+)
         int _bps, _fps;
         long _msgUntil;
         long _nextLoopMs;
+        long _lastPlotPaintMs;
 
         public MainForm()
         {
@@ -71,6 +79,17 @@ plot 2,3,4  pow_mic\s+(\d+),\s*ref\s+(\d+),\s*out\s+(\d+)
             _timer.Tick += OnTick;
             _timer.Start();
 
+            // 每秒核对一次本机串口列表：设备反复重新枚举（会触发系统插拔提示音）时能留下记录
+            _portTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+            _portTimer.Tick += (s, e) =>
+            {
+                string sig;
+                try { sig = string.Join(",", NativeSerial.ListPorts()); }
+                catch { return; }
+                if (sig != _lastPortSig) { Diag.Log("串口列表变化: [" + sig + "]"); _lastPortSig = sig; }
+            };
+            _portTimer.Start();
+
             LoadPorts();
 
             // 日志:波形 = 4:6，随窗体宽度动态调整
@@ -78,9 +97,17 @@ plot 2,3,4  pow_mic\s+(\d+),\s*ref\s+(\d+),\s*out\s+(\d+)
             Shown += (s, e) => SetSplitRatio();
 
             // 退出前释放串口/线程，避免句柄和后台线程残留
+            Shown += (s, e) =>
+            {
+                if (!AutoDemo) return;
+                Diag.Log("自测模式：自动开启模拟数据" + (NoLog ? "（不写日志框）" : ""));
+                demoCheck.Checked = true;
+            };
+
             FormClosing += (s, e) =>
             {
                 _timer.Stop();
+                if (_portTimer != null) _portTimer.Stop();
                 if (_demo != null) { _demo.Stop(); _demo = null; }
                 _worker.Stop();
                 var ser = _serial;
@@ -406,6 +433,7 @@ plot 2,3,4  pow_mic\s+(\d+),\s*ref\s+(\d+),\s*out\s+(\d+)
             string fm = GetFrameMode();
             int idle = (int)idleMs.Value;
             bool hex = hexView.Checked;
+            Diag.Log("请求打开串口: " + port + " @ " + baud);
 
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -418,6 +446,7 @@ plot 2,3,4  pow_mic\s+(\d+),\s*ref\s+(\d+),\s*out\s+(\d+)
                     _worker.Encoding = Encoding.UTF8;
                     _worker.HexView = hex;
                     _worker.Start(ser);
+                    Diag.Log("串口已打开: " + port);
                     BeginInvoke((Action)(() =>
                     {
                         _state = ConnState.Serial;
@@ -427,6 +456,7 @@ plot 2,3,4  pow_mic\s+(\d+),\s*ref\s+(\d+),\s*out\s+(\d+)
                 }
                 catch (Exception ex)
                 {
+                    Diag.Log("打开串口失败: " + ex.Message);
                     BeginInvoke((Action)(() =>
                     {
                         _state = ConnState.Closed;
@@ -439,6 +469,7 @@ plot 2,3,4  pow_mic\s+(\d+),\s*ref\s+(\d+),\s*out\s+(\d+)
 
         void CloseSerial()
         {
+            Diag.Log("关闭串口");
             _worker.Stop();
             var ser = _serial;
             _serial = null;
@@ -450,6 +481,7 @@ plot 2,3,4  pow_mic\s+(\d+),\s*ref\s+(\d+),\s*out\s+(\d+)
         void StartDemo()
         {
             if (_state == ConnState.Serial) CloseSerial();   // 互斥
+            Diag.Log("启动模拟数据");
             _demo = new DemoData(_worker.FeedText, 60);
             _demo.Start();
             _state = ConnState.Demo;
@@ -458,6 +490,7 @@ plot 2,3,4  pow_mic\s+(\d+),\s*ref\s+(\d+),\s*out\s+(\d+)
 
         void StopDemo()
         {
+            Diag.Log("停止模拟数据");
             if (_demo != null) { _demo.Stop(); _demo = null; }
             if (_state == ConnState.Demo) _state = ConnState.Closed;
             if (demoCheck.Checked) demoCheck.Checked = false;
@@ -607,10 +640,13 @@ plot 2,3,4  pow_mic\s+(\d+),\s*ref\s+(\d+),\s*out\s+(\d+)
             }
             if (sb.Length > 0 && !_paused)
             {
-                logBox.AppendText(sb.ToString());
                 _logLineCount += logN;
-                TrimLog();
-                if (autoScroll.Checked) { logBox.SelectionStart = logBox.TextLength; logBox.ScrollToCaret(); }
+                if (!NoLog)
+                {
+                    logBox.AppendText(sb.ToString());
+                    TrimLog();
+                    if (autoScroll.Checked) { logBox.SelectionStart = logBox.TextLength; logBox.ScrollToCaret(); }
+                }
             }
             logCountLabel.Text = _logLineCount + " 行";
 
@@ -619,10 +655,16 @@ plot 2,3,4  pow_mic\s+(\d+),\s*ref\s+(\d+),\s*out\s+(\d+)
             int plotN = 0;
             while (_worker.PointQueue.TryDequeue(out p))
             {
-                plot.AddPoint(p.Channel, p.Value, false);
+                plot.AddPoint(p.Channel, p.Value, p.T, false);
                 plotN++;
             }
-            if (plotN > 0) plot.Invalidate();
+            if (plotN > 0)
+            {
+                // 波形重绘限速：最多约 22 次/秒。持续 30ms 一次的全量重绘在长时间运行后
+                // 会给显卡驱动带来明显压力（曾出现显卡引擎超时/花屏），降频后肉眼几乎无差别
+                long tp = NowMs();
+                if (tp - _lastPlotPaintMs >= 45) { plot.Invalidate(); _lastPlotPaintMs = tp; }
+            }
             plotCountLabel.Text = plot.PointCount + " 点";
 
             // 统计
@@ -662,17 +704,71 @@ plot 2,3,4  pow_mic\s+(\d+),\s*ref\s+(\d+),\s*out\s+(\d+)
 
         void TrimLog()
         {
-            if (_logLineCount > MAX_LOG_LINES)
+            if (_logLineCount <= MaxLogLines) return;
+
+            _trimCount++;
+            int slack = Math.Min(400, MaxLogLines / 4);
+            int remove = _logLineCount - MaxLogLines + slack;
+            int idx = logBox.GetFirstCharIndexFromLine(remove);
+            if (idx <= 0)
             {
-                int remove = _logLineCount - MAX_LOG_LINES + 400;
-                int idx = logBox.GetFirstCharIndexFromLine(remove);
-                if (idx > 0)
-                {
+                if (_trimCount <= 3) Diag.Log("日志裁剪未执行：remove=" + remove + " idx=" + idx);
+                return;
+            }
+
+            int before = logBox.TextLength;
+            switch (TrimMode)
+            {
+                case 1:
+                    // 修复方案一：只读控件上直接"选中并替换"会触发系统提示音（MessageBeep），
+                    // 临时取消只读再删除，删除完立刻恢复只读。
+                    {
+                        bool ro = logBox.ReadOnly;
+                        logBox.ReadOnly = false;
+                        logBox.Select(0, idx);
+                        logBox.SelectedText = "";
+                        logBox.ReadOnly = ro;
+                    }
+                    break;
+
+                case 2:
+                    // 修复方案二：整段文本重写（走 WM_SETTEXT，不经过"选中并替换"）。
+                    {
+                        string all = logBox.Text;
+                        if (idx < all.Length) logBox.Text = all.Substring(idx);
+                    }
+                    break;
+
+                default:
+                    // 原逻辑（保留用于对照，实测会触发系统提示音）
                     logBox.Select(0, idx);
                     logBox.SelectedText = "";
-                    _logLineCount -= remove;
-                }
+                    break;
             }
+            _logLineCount -= remove;
+
+            if (_trimCount == 1 || _trimCount % 20 == 0)
+                Diag.Log("日志裁剪第 " + _trimCount + " 次(模式" + TrimMode + ")：删除 " + remove
+                    + " 行，文本长度 " + before + " -> " + logBox.TextLength);
+        }
+
+        /// <summary>
+        /// 主窗口消息记录：系统广播的 WM_DEVICECHANGE（设备插拔重枚举会触发系统提示音）
+        /// 是直接发给窗口的，消息过滤器抓不到，只能在这里记。
+        /// </summary>
+        protected override void WndProc(ref Message m)
+        {
+            switch (m.Msg)
+            {
+                case 0x0219:   // WM_DEVICECHANGE
+                case 0x0100:   // WM_KEYDOWN
+                case 0x0102:   // WM_CHAR
+                case 0x0106:   // WM_SYSCHAR
+                case 0x0120:   // WM_MENUCHAR
+                    Diag.Log("主窗口收到 msg 0x" + m.Msg.ToString("X4") + " wParam=" + m.WParam.ToInt64());
+                    break;
+            }
+            base.WndProc(ref m);
         }
 
         void toast(string msg)
